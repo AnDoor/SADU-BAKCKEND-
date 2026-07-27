@@ -22,11 +22,12 @@ func NewTeacherHandler(service *services.TeacherService) *TeacherHandler {
 func (h *TeacherHandler) GetAllTeachersHandler(ctx *gin.Context) {
 
 	name := ctx.Query("name")
-	lastName := ctx.Query("lastName")
-	govID := ctx.Query("govID")
+	lastName := ctx.Query("last_name")
+	govID := ctx.Query("gov_id")
 	disciplineID := ctx.Query("discipline_id")
+	search := ctx.Query("search")
 
-	teachersDTO, err := h.service.GetTeachers(name, lastName, govID, disciplineID)
+	teachersDTO, err := h.service.GetTeachers(name, lastName, govID, disciplineID, search)
 
 	if err != nil {
 		helpers.SendError(ctx, http.StatusInternalServerError, "Error interno del servidor", "Ocurrió un problema inesperado al procesar la lista de profesores.")
@@ -61,6 +62,18 @@ func (h *TeacherHandler) CreateTeacherHandler(ctx *gin.Context) {
 
 	dto, err := h.service.CreateTeacher(teacher)
 	if err != nil {
+		if services.IsInvalidReference(err) {
+			helpers.SendError(ctx, http.StatusBadRequest, "Referencia inválida", "No se pudo guardar el profesor: alguna de las disciplinas indicadas no existe.")
+			return
+		}
+		if errors.Is(err, services.ErrMissingGovID) {
+			helpers.SendError(ctx, http.StatusBadRequest, "Cédula obligatoria", "El profesor debe tener una cédula para poder registrarlo.")
+			return
+		}
+		if errors.Is(err, services.ErrDuplicateGovID) {
+			helpers.SendError(ctx, http.StatusConflict, "Cédula duplicada", "Ya existe un profesor registrado con esa cédula.")
+			return
+		}
 		helpers.SendError(ctx, http.StatusInternalServerError, "Error interno del servidor", "Datos incorrectos ingresados en la creacion del profesor.")
 		return
 	}
@@ -78,6 +91,14 @@ func (h *TeacherHandler) UpdateTeacherHandler(ctx *gin.Context) {
 
 	teacher, err := h.service.EditTeacher(ctx, teacher)
 	if err != nil {
+		if services.IsInvalidReference(err) {
+			helpers.SendError(ctx, http.StatusBadRequest, "Referencia inválida", "No se pudo guardar el profesor: alguna de las disciplinas indicadas no existe.")
+			return
+		}
+		if errors.Is(err, services.ErrDuplicateGovID) {
+			helpers.SendError(ctx, http.StatusConflict, "Cédula duplicada", "Ya existe otro profesor registrado con esa cédula.")
+			return
+		}
 		if strings.Contains(err.Error(), "no encontrado") {
 			helpers.SendError(ctx, http.StatusNotFound, "Error de busqueda en la base de datos", "Los datos del profesor no fueron encontrado o el profesor fue eliminado anteriormente.")
 		} else {

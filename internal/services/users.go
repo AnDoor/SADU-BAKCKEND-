@@ -2,6 +2,7 @@ package services
 
 import (
 	"errors"
+	"log"
 	"os"
 	"time"
 
@@ -20,8 +21,6 @@ func NewUserService() *UserService {
 	return &UserService{DB: config.DB}
 }
 
-var jwtKey = []byte(os.Getenv("SECRET_KEY"))
-
 func (s *UserService) LoginUser(username, password string) (string, error) {
 	var user schema.User
 
@@ -35,13 +34,6 @@ func (s *UserService) LoginUser(username, password string) (string, error) {
 		return "", errors.New("invalid credentials")
 	}
 
-	if len(jwtKey) == 0 {
-		jwtKey = []byte(os.Getenv("SECRET_KEY"))
-		if len(jwtKey) == 0 {
-			jwtKey = []byte("tu_clave_secreta")
-		}
-	}
-
 	expirationTime := time.Now().Add(24 * time.Hour) // 24h
 	var claims = schema.Claims{
 		UserId:   user.ID,
@@ -52,12 +44,54 @@ func (s *UserService) LoginUser(username, password string) (string, error) {
 	}
 
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
-	tokenString, err := token.SignedString(jwtKey)
+	tokenString, err := token.SignedString(config.SecretKey())
 	if err != nil {
 		return "", err
 	}
 
 	return tokenString, nil
+}
+
+func (s *UserService) EnsureAdminUser() error {
+	username := os.Getenv("ADMIN_USER")
+	password := os.Getenv("ADMIN_PASS")
+
+	if username == "" || password == "" {
+		return nil
+	}
+
+	hashedPassword, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	if err != nil {
+		return err
+	}
+
+	var user schema.User
+	err = s.DB.Where("username = ?", username).First(&user).Error
+
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			// Create new admin
+			user = schema.User{
+				Username: username,
+				Password: string(hashedPassword),
+			}
+			return s.DB.Create(&user).Error
+		}
+		return err
+	}
+
+	// El administrador ya existe. No se sobrescribe su contraseña en cada arranque:
+	// hacerlo deshacia en silencio cualquier cambio hecho desde /users/change-password,
+	// que quedaba revertido al siguiente reinicio del servidor.
+	//
+	// Para recuperar el acceso si se pierde la contraseña, arrancar una vez con
+	// ADMIN_RESET_PASSWORD=true: eso restablece la contraseña al valor de ADMIN_PASS.
+	if os.Getenv("ADMIN_RESET_PASSWORD") != "true" {
+		return nil
+	}
+
+	log.Println("ADMIN_RESET_PASSWORD=true: restableciendo la contraseña del administrador a ADMIN_PASS")
+	return s.DB.Model(&user).Update("password", string(hashedPassword)).Error
 }
 
 func (s *UserService) ChangePassword(userID uint, oldPassword, newPassword string) error {

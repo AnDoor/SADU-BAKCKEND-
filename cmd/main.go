@@ -16,10 +16,14 @@ import (
 
 func main() {
 	config.LoadEnv()
+	if len(config.SecretKey()) == 0 {
+		log.Fatal("SECRET_KEY no esta definida. Configurala en el archivo .env o en las " +
+			"variables de entorno del despliegue: el servidor no arranca sin ella.")
+	}
 	config.ConnectDB()
 	config.SyncDB()
 	db := config.DB
-	 port := os.Getenv("PORT")
+	port := os.Getenv("PORT")
 	if port == "" {
 		port = "8080"
 	}
@@ -48,12 +52,26 @@ func main() {
 	eventHandlers := handlers.NewEventHandler(&eventService)
 
 	userService := services.UserService{DB: db}
+	if err := userService.EnsureAdminUser(); err != nil {
+		log.Printf("Error ensuring admin user: %v", err)
+	}
 	userHandlers := handlers.NewUserHandler(&userService)
 
 	r := gin.Default()
+	// Health check
+	r.GET("/health", func(c *gin.Context) {
+		c.JSON(200, gin.H{"status": "ok"})
+	})
+
 	//configuracion de CORS
+	// Solo se agrega CORS_DOMAIN si tiene valor: una cadena vacia en la lista de
+	// origenes hace que gin-contrib/cors entre en panic al arrancar.
+	origins := []string{"http://localhost:3000"}
+	if domain := os.Getenv("CORS_DOMAIN"); domain != "" {
+		origins = append(origins, domain)
+	}
 	r.Use(cors.New(cors.Config{
-		AllowOrigins:     []string{"http://localhost:3000", "https://dominio.uneg.edu.ve"}, // "https://dominio.uneg.edu.ve" es cuando tengamos algun dominio ya puesto
+		AllowOrigins:     origins,
 		AllowMethods:     []string{"GET", "POST", "PUT", "DELETE"},
 		AllowHeaders:     []string{"Origin", "Content-Type", "Authorization"},
 		ExposeHeaders:    []string{"Content-Length"},
@@ -75,5 +93,3 @@ func main() {
 	r.Run(":" + port)
 	println("Exitted")
 }
-
-

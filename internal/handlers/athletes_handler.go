@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"errors"
 	"log"
 	"net/http"
 
@@ -22,13 +23,14 @@ func NewAthleteHandler(service *services.AthleteService) *AthleteHandler {
 
 func (h *AthleteHandler) GetAthletes(ctx *gin.Context) {
 	name := ctx.Query("name")
-	lastName := ctx.Query("lastname")
-	govID := ctx.Query("govid")
+	lastName := ctx.Query("last_name")
+	govID := ctx.Query("gov_id")
 	gender := ctx.Query("gender")
 	disciplineID := ctx.Query("discipline_id")
+	search := ctx.Query("search")
 
 
-	athletes, err := services.GetAllAthletes(name, lastName, govID, gender, disciplineID)
+	athletes, err := services.GetAllAthletes(name, lastName, govID, gender, disciplineID, search)
 
 	if err != nil {
 		log.Printf("Error getting athletes: %v", err)
@@ -60,6 +62,22 @@ func (h *AthleteHandler) CreateNewAthlete(ctx *gin.Context) {
 
 	createdAthlete, err := h.service.CreateAthlete(newAthlete)
 	if err != nil {
+		if services.IsInvalidReference(err) {
+			helpers.SendError(ctx, http.StatusBadRequest, "Referencia inválida", "No se pudo guardar el atleta: la carrera, el equipo o la disciplina indicada no existe.")
+			return
+		}
+		if errors.Is(err, services.ErrMissingGovID) {
+			helpers.SendError(ctx, http.StatusBadRequest, "Cédula obligatoria", "El atleta debe tener una cédula para poder registrarlo.")
+			return
+		}
+		if errors.Is(err, services.ErrMissingMajor) {
+			helpers.SendError(ctx, http.StatusBadRequest, "Carrera obligatoria", "Debes indicar la carrera que cursa el atleta.")
+			return
+		}
+		if errors.Is(err, services.ErrDuplicateGovID) {
+			helpers.SendError(ctx, http.StatusConflict, "Cédula duplicada", "Ya existe un atleta registrado con esa cédula.")
+			return
+		}
 		helpers.SendError(ctx, http.StatusInternalServerError, "Error interno del servidor", "Dato incorrecto ingresado, el atleta ya fue creado O problema inesperado")
 		return
 	}
@@ -75,6 +93,14 @@ func (h *AthleteHandler) EditAthleteByID(ctx *gin.Context) {
 	}
 	updateAthlete, err := h.service.EditAthlete(athlete, ctx)
 	if err != nil {
+		if services.IsInvalidReference(err) {
+			helpers.SendError(ctx, http.StatusBadRequest, "Referencia inválida", "No se pudo guardar el atleta: la carrera, el equipo o la disciplina indicada no existe.")
+			return
+		}
+		if errors.Is(err, services.ErrDuplicateGovID) {
+			helpers.SendError(ctx, http.StatusConflict, "Cédula duplicada", "Ya existe otro atleta registrado con esa cédula.")
+			return
+		}
 		helpers.SendError(ctx, http.StatusInternalServerError, "Error interno del servidor", "Datos incorrectos ingresados en la edicion de atletas")
 		return
 	}
